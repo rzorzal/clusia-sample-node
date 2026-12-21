@@ -1,0 +1,16 @@
+{
+  "name": "clusia-sample-node",
+  "version": "1.0.0",
+  "description": "A small OAuth-style token service on node:http",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test"
+  }
+}
