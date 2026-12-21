@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { createApp } from '../src/server.js';
+import { RefreshQueue } from '../src/coalesce.js';
 import { TokenService } from '../src/tokens.js';
 
 let server;
@@ -8,7 +9,7 @@ let base;
 
 before(async () => {
   const tokens = new TokenService({ clients: [{ id: 'app', secret: 's3cret', scopes: ['read', 'write'] }] });
-  server = createApp({ tokens });
+  server = createApp({ tokens, queue: new RefreshQueue({ windowMs: 50 }) });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -75,6 +76,16 @@ describe('HTTP API', () => {
     assert.equal((await post('/oauth/revoke', { ...creds, token: issued.refresh_token })).status, 200);
     const res = await post('/oauth/token', { ...creds, grant_type: 'refresh_token', refresh_token: issued.refresh_token });
     assert.equal(res.status, 400);
+  });
+
+  it('gives concurrent refreshes of one token the same new pair', async () => {
+    const first = await (await post('/oauth/token', { ...creds, grant_type: 'client_credentials' })).json();
+    const body = { ...creds, grant_type: 'refresh_token', refresh_token: first.refresh_token };
+    const responses = await Promise.all([post('/oauth/token', body), post('/oauth/token', body), post('/oauth/token', body)]);
+    assert.deepEqual(responses.map((r) => r.status), [200, 200, 200]);
+    const pairs = await Promise.all(responses.map((r) => r.json()));
+    assert.equal(new Set(pairs.map((p) => p.refresh_token)).size, 1);
+    assert.notEqual(pairs[0].refresh_token, first.refresh_token);
   });
 
   it('returns 404 and 405', async () => {

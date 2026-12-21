@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { RefreshQueue } from './coalesce.js';
 import { OAuthError, TokenService } from './tokens.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -35,7 +36,7 @@ async function readJson(req) {
   }
 }
 
-export function createApp({ tokens = new TokenService() } = {}) {
+export function createApp({ tokens = new TokenService(), queue = new RefreshQueue() } = {}) {
   const startedAt = Date.now();
 
   const routes = {
@@ -45,10 +46,16 @@ export function createApp({ tokens = new TokenService() } = {}) {
       const body = await readJson(req);
       const client = tokens.authenticate(body.client_id, body.client_secret);
       switch (body.grant_type) {
-        case 'client_credentials':
-          return [200, tokens.issueForClient(client, tokens.resolveScope(client, body.scope))];
-        case 'refresh_token':
-          return [200, tokens.refresh(client, body.refresh_token)];
+        // The client is authenticated above, so only callers with valid
+        // credentials share a result.
+        case 'client_credentials': {
+          const scope = tokens.resolveScope(client, body.scope);
+          return [200, await queue.run(`cc:${client.id}:${scope}`, () => tokens.issueForClient(client, scope))];
+        }
+        case 'refresh_token': {
+          const refreshToken = body.refresh_token;
+          return [200, await queue.run(`rt:${client.id}:${refreshToken}`, () => tokens.refresh(client, refreshToken))];
+        }
         case undefined:
           throw new OAuthError(400, 'invalid_request', 'grant_type is required');
         default:
